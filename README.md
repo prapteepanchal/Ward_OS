@@ -27,7 +27,32 @@ npm install
 npm run demo
 ```
 
-Open http://localhost:8080. Demo accounts (including the administrator `admin`) and patient access codes are in `server/seed/demo_seed.json`. All readings are labelled **Simulated**.
+Open http://localhost:8080. All readings are labelled **Simulated**.
+
+#### Demo logins
+
+> **Demo only.** These accounts exist only in the demo data (`server/seed/demo_seed.json`). A real hospital install starts empty and creates its own accounts.
+
+On the sign-in page, choose **Hospital staff** and enter the staff ID and password. WardOS opens the right screen for each account.
+
+| Who | Staff ID | Password | Opens |
+|---|---|---|---|
+| Hospital administrator | `admin` | `Demo-Admin-2026` | Admin console (staff, wards, bands, activity log) |
+| Nurse, ICU | `nurse.icu` | `Demo-ICU-Nurse-2026` | ICU ward, 10 patients |
+| Nurse, Ward 3B | `nurse.ward3b` | `Demo-W3B-Nurse-2026` | Ward 3B, free beds for trying admissions |
+| Doctor | `dr.mehta` | `Demo-Doctor-Mehta-26` | Her 7 patients |
+| Doctor | `dr.iyer` | `Demo-Doctor-Iyer-26` | His 7 patients |
+
+**Patients:** choose **Patient** and type a full name. In the demo the access code can be left empty.
+
+| Patient | Access code |
+|---|---|
+| John Doe | `JD7-K4M` |
+| Jane Smith | `JS2-P8Q` |
+| Emily Davis | `ED4-H6N` |
+| Priya Nair | `PN1-C5V` |
+
+The other demo patients' codes are in `server/seed/demo_seed.json`.
 
 ### Real hospital install (empty, production mode)
 
