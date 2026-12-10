@@ -13,6 +13,7 @@ import {
   timeAgo, fmtTime, fmtDate, statusReason, SEVERITY_RANK, DEVICE_STATUS, debounce, $, $$
 } from "./util.js";
 import { buildPatientReport, buildWardReport, reportFilename } from "../shared/report_builder.js";
+import { showAccessCode } from "./admission.js";
 import { browserDeflate, XLSX_MIME } from "../shared/xlsx.js";
 
 // ------------------------------------------------------------
@@ -359,7 +360,7 @@ export function openPatientDetail(ctx, patientId) {
         <div style="min-width:0">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2>${esc(p.name)}</h2>${statusChip(p.status)}${p.sim ? '<span class="tag sim">Simulated data</span>' : ""}${p.dischargedAt ? '<span class="tag">Discharged</span>' : ""}</div>
           <div class="facts">
-            <span><b>ID</b>${esc(p.mrn)}</span><span><b>WARD</b>${esc(p.ward ?? "--")}</span><span><b>BED</b>${esc(p.bed ?? "--")}</span>
+            <span><b>PATIENT ID</b>${esc(p.mrn)}</span>${p.admissionNo ? `<span><b>ADMISSION</b>${esc(p.admissionNo)}</span>` : ""}<span><b>WARD</b>${esc(p.ward ?? "--")}</span><span><b>BED</b>${esc(p.bed ?? "--")}</span>
             <span><b>AGE</b>${esc(p.age ?? "--")} ${esc(p.sex ?? "")}</span><span><b>DEVICE</b>${esc(p.deviceId ?? "none")}</span>
             <span><b>ADMITTED</b>${fmtDate(p.admittedAt)}</span>
           </div>
@@ -370,14 +371,14 @@ export function openPatientDetail(ctx, patientId) {
           ${role === "nurse" ? `<button class="btn" data-act="doctor">${icon("phone")}Request doctor</button>` : ""}
           <button class="btn danger" data-act="codeblue">${icon("siren")}Code blue</button>
           <button class="btn" data-act="report">${icon("download")}Report</button>
-          ${role === "nurse" && !p.dischargedAt ? `<button class="btn ghost" data-act="more" aria-haspopup="true">More</button>` : ""}
+          ${ctx.me.canAdmit && !p.dischargedAt ? `<button class="btn ghost" data-act="more" aria-haspopup="true">Card / discharge</button>` : ""}
         </div>
       </div>
       <div class="pd-body">
         <div class="vital-cards" id="pd-vitals"></div>
         <div class="card">
           <div class="tabs" role="tablist">
-            ${[["trends", "Trends"], ["alerts", "Alert history"], ["notes", "Notes & actions"], ["device", "Device"]]
+            ${[["trends", "Trends"], ["alerts", "Alert history"], ["notes", "Notes & actions"], ["stays", "Stays"], ["device", "Band"]]
               .map(([id, l]) => `<button role="tab" data-tab="${id}" aria-selected="${st.tab === id}">${l}</button>`).join("")}
           </div>
           <div id="pd-tab"></div>
@@ -483,6 +484,26 @@ export function openPatientDetail(ctx, patientId) {
         <dt>Data origin</dt><dd>${p.sim ? "SIMULATOR (not a real device)" : "Wearable device"}</dd>
       </dl><p class="dim" style="margin-top:14px;font-size:12px">Anomaly flags describe signal quality from the ML cleaning pipeline. They are not clinically validated predictions.</p></div>`;
     }
+
+    if (st.tab === "stays") {
+      box.innerHTML = `<div class="empty">Loading…</div>`;
+      try {
+        const stays = await api(`/api/patients/${patientId}/admissions`);
+        box.innerHTML = `<div class="card-body choice-list">
+          <p class="help" style="margin-bottom:4px">Every time this person has been admitted to this hospital. Earlier stays stay linked, so their history is never lost.</p>
+          ${stays.map(s => `<div class="result-row ${s.canOpen ? "" : "disabled"}">
+            <span class="ic" style="color:${s.current ? "var(--ok)" : "var(--text-3)"}">${icon(s.current ? "bed" : "clock")}</span>
+            <div class="grow"><strong>${s.current ? "This stay" : `${fmtDate(s.admittedAt)} - ${fmtDate(s.dischargedAt)}`}</strong>
+              <span>${esc(s.ward)} · bed ${esc(s.bed ?? "-")} · ${esc(s.diagnosis ?? "no reason recorded")} · admission ${esc(s.admissionNo)}${s.criticalAlerts ? ` · ${s.criticalAlerts} critical alert${s.criticalAlerts === 1 ? "" : "s"}` : ""}</span></div>
+            ${!s.current && s.canOpen ? `<button class="btn sm" data-stay-report="${s.id}">${icon("download")}Report</button>` : ""}
+            ${!s.current && !s.canOpen ? '<span class="dim" style="font-size:12px">Other ward - not shown</span>' : ""}
+          </div>`).join("")}
+        </div>`;
+        box.querySelectorAll("[data-stay-report]").forEach(b => b.addEventListener("click", () => exportPatientReport(ctx, Number(b.dataset.stayReport), 720)));
+      } catch (error) {
+        box.innerHTML = `<div class="empty">${icon("wifiOff")}<strong>Stays unavailable</strong><span>${esc(error.message)}</span></div>`;
+      }
+    }
   }
 
   async function action(act) {
@@ -521,12 +542,12 @@ export function openPatientDetail(ctx, patientId) {
     if (act === "report") exportPatientReport(ctx, patientId);
     if (act === "more") {
       const choice = await modal({
-        title: "Patient administration",
+        title: "Access card and discharge",
         hideSubmit: true,
         cancelLabel: "Close",
         body: `<div style="display:flex;flex-direction:column;gap:8px">
-          <button type="button" class="btn" data-choice="code">Issue new patient access code</button>
-          <button type="button" class="btn danger" data-choice="discharge">Discharge patient…</button></div>`
+          <button type="button" class="btn lg" data-choice="code">Print a new access card</button><p class="help">Use this if the patient lost their card. The old code stops working.</p>
+          <button type="button" class="btn danger lg" data-choice="discharge">Discharge patient…</button></div>`
       });
       void choice;
     }
@@ -541,7 +562,7 @@ export function openPatientDetail(ctx, patientId) {
     if (choice === "code") {
       try {
         const r = await api(`/api/patients/${patientId}/access-code`, { method: "POST", body: {} });
-        await modal({ title: "New access code", hideSubmit: true, cancelLabel: "Done", body: `<p class="muted">Give this code to ${esc(p.name)}. It is shown only once; previous codes and patient sessions stop working.</p><div class="code-reveal">${esc(r.accessCode)}</div>` });
+        await showAccessCode(ctx, r.card, r.accessCode, "New access card");
       } catch (error) { toast("Failed", error.message, "crit"); }
     }
     if (choice === "discharge") {
@@ -700,10 +721,11 @@ export function alertsView(el, ctx) {
 // ------------------------------------------------------------
 
 export function devicesView(el, ctx) {
-  const manage = ctx.role === "nurse";
+  const manage = ctx.role === "nurse";               // assign / unassign to patients
+  const canRegister = manage || ctx.role === "admin";
   el.innerHTML = `
-    <div class="page-head"><div><h1>Devices</h1><p>Wearable bands, their patient assignment and live connectivity.</p></div>
-      <div class="actions">${manage ? `<button class="btn primary" id="reg-btn">${icon("plus")}Register device</button>` : ""}</div></div>
+    <div class="page-head"><div><h1>Wearable bands</h1><p>Each band, who is wearing it, and whether it is sending data right now.</p></div>
+      <div class="actions">${canRegister ? `<button class="btn primary" id="reg-btn">${icon("plus")}Register a band</button>` : ""}</div></div>
     <div class="card table-wrap" id="dev-box"><div class="empty">Loading devices…</div></div>`;
 
   const box = $("#dev-box", el);
@@ -718,17 +740,17 @@ export function devicesView(el, ctx) {
       box.innerHTML = `<div class="empty">${icon("device")}<strong>No devices</strong></div>`;
       return;
     }
-    box.innerHTML = `<table class="table"><thead><tr><th>Device</th><th>Label</th><th>Status</th><th>Assigned patient</th><th>Last data</th>${manage ? "<th></th>" : ""}</tr></thead><tbody>
+    box.innerHTML = `<table class="table"><thead><tr><th>Device</th><th>Label</th><th>Status</th><th>Assigned patient</th><th>Last data</th>${canRegister ? "<th></th>" : ""}</tr></thead><tbody>
       ${devices.map(d => {
         const stCls = d.status === "online" ? "ok" : d.status === "unregistered" ? "info" : d.status === "removed" ? "warning" : ["offline", "link-lost"].includes(d.status) ? "critical" : "neutral";
         return `<tr>
           <td class="mono">${esc(d.id)}</td>
           <td>${esc(d.label ?? "--")}</td>
           <td><span class="status ${stCls}">${esc(DEVICE_STATUS[d.status] ?? d.status)}</span></td>
-          <td>${d.patient ? `<a href="#" data-open="${d.patient.id}">${esc(d.patient.name)}</a> <span class="dim mono" style="font-size:11.5px">${esc(d.patient.wardId)} · bed ${esc(d.patient.bed)}</span>` : '<span class="dim">Unassigned</span>'}</td>
+          <td>${d.patient ? (d.patient.name ? `<a href="#" data-open="${d.patient.id}">${esc(d.patient.name)}</a> <span class="dim mono" style="font-size:11.5px">${esc(d.patient.wardId)} · bed ${esc(d.patient.bed)}</span>` : `In use · ${esc(d.patient.ward)} bed ${esc(d.patient.bed)}`) : '<span class="dim">Free</span>'}</td>
           <td class="mono dim">${d.lastSeen ? `<span data-ago="${d.lastSeen}">${timeAgo(d.lastSeen)}</span>` : "never"}</td>
-          ${manage ? `<td style="text-align:right">${!d.registered ? `<button class="btn sm" data-register="${esc(d.id)}">Register</button>`
-            : d.patient ? `<button class="btn sm ghost" data-unassign="${esc(d.id)}">Unassign</button>` : `<button class="btn sm" data-assign="${esc(d.id)}">Assign</button>`}</td>` : ""}
+          ${canRegister ? `<td style="text-align:right">${!d.registered ? `<button class="btn sm" data-register="${esc(d.id)}">Register</button>`
+            : !manage ? "" : d.patient ? `<button class="btn sm ghost" data-unassign="${esc(d.id)}">Unassign</button>` : `<button class="btn sm" data-assign="${esc(d.id)}">Assign</button>`}</td>` : ""}
         </tr>`;
       }).join("")}</tbody></table>`;
 

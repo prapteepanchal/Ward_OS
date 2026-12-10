@@ -33,13 +33,37 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
   display_name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('nurse','doctor')),
+  role TEXT NOT NULL CHECK (role IN ('admin','nurse','doctor')),
   title TEXT,
+  employee_id TEXT,
   password_hash TEXT NOT NULL,
+  password_set INTEGER NOT NULL DEFAULT 1,
+  setup_code_hash TEXT,
+  setup_code_expires INTEGER,
+  can_admit INTEGER NOT NULL DEFAULT 0,
   active INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL,
+  created_by INTEGER,
+  deactivated_at INTEGER,
   last_login_at INTEGER
 );
+
+-- A person is the permanent patient identity (hospital UHID /
+-- ABHA). Each stay in hospital is one row in "patients"
+-- (an admission). Readmissions link to the same person.
+CREATE TABLE IF NOT EXISTS persons (
+  id INTEGER PRIMARY KEY,
+  hospital_id TEXT UNIQUE,
+  abha_number TEXT UNIQUE,
+  full_name TEXT NOT NULL,
+  name_key TEXT NOT NULL,
+  sex TEXT,
+  birth_year INTEGER,
+  phone TEXT,
+  created_at INTEGER NOT NULL,
+  created_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_persons_name ON persons(name_key);
 
 CREATE TABLE IF NOT EXISTS user_wards (
   user_id INTEGER NOT NULL REFERENCES users(id),
@@ -59,7 +83,10 @@ CREATE TABLE IF NOT EXISTS patients (
   bed_id INTEGER REFERENCES beds(id),
   admitted_at INTEGER NOT NULL,
   discharged_at INTEGER,
-  access_code_hash TEXT
+  access_code_hash TEXT,
+  person_id INTEGER REFERENCES persons(id),
+  admitted_by INTEGER,
+  discharged_by INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_patients_ward ON patients(ward_id, discharged_at);
 CREATE INDEX IF NOT EXISTS idx_patients_name ON patients(name_key);
@@ -212,8 +239,84 @@ export function openDatabase(file) {
   const db = new DatabaseSync(file);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
-  db.exec("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1')");
+  migrate(db);
   return db;
+}
+
+// ------------------------------------------------------------
+// Migrations: upgrade older databases in place, keeping data.
+// ------------------------------------------------------------
+
+function columns(db, table) {
+  return new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
+}
+
+function migrate(db) {
+  // v1 -> v2: admin role, staff activation, persons/admissions.
+  const userSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get()?.sql ?? "";
+  if (!userSql.includes("'admin'")) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    transaction(db, () => {
+      db.exec(`
+        CREATE TABLE users_v2 (
+          id INTEGER PRIMARY KEY,
+          username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          display_name TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('admin','nurse','doctor')),
+          title TEXT,
+          employee_id TEXT,
+          password_hash TEXT NOT NULL,
+          password_set INTEGER NOT NULL DEFAULT 1,
+          setup_code_hash TEXT,
+          setup_code_expires INTEGER,
+          can_admit INTEGER NOT NULL DEFAULT 0,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL,
+          created_by INTEGER,
+          deactivated_at INTEGER,
+          last_login_at INTEGER
+        );
+        INSERT INTO users_v2 (id, username, display_name, role, title, password_hash, active, created_at, last_login_at, can_admit)
+          SELECT id, username, display_name, role, title, password_hash, active, created_at, last_login_at,
+                 CASE WHEN role = 'nurse' THEN 1 ELSE 0 END FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_v2 RENAME TO users;
+      `);
+    });
+    db.exec("PRAGMA foreign_keys = ON");
+  }
+
+  const patientCols = columns(db, "patients");
+  if (!patientCols.has("person_id")) {
+    transaction(db, () => {
+      db.exec("ALTER TABLE patients ADD COLUMN person_id INTEGER REFERENCES persons(id)");
+      db.exec("ALTER TABLE patients ADD COLUMN admitted_by INTEGER");
+      db.exec("ALTER TABLE patients ADD COLUMN discharged_by INTEGER");
+    });
+  }
+
+  // Every admission must belong to a person.
+  const orphans = db.prepare("SELECT id, mrn, full_name, name_key, sex, admitted_at FROM patients WHERE person_id IS NULL").all();
+  if (orphans.length) {
+    transaction(db, () => {
+      for (const p of orphans) {
+        const r = db.prepare("INSERT INTO persons (hospital_id, full_name, name_key, sex, created_at) VALUES (?, ?, ?, ?, ?)")
+          .run(p.mrn, p.full_name, p.name_key, p.sex, p.admitted_at);
+        db.prepare("UPDATE patients SET person_id = ? WHERE id = ?").run(Number(r.lastInsertRowid), p.id);
+      }
+    });
+  }
+
+  db.exec("CREATE INDEX IF NOT EXISTS idx_patients_person ON patients(person_id)");
+  db.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '2')");
+}
+
+export function getMeta(db, key, fallback = null) {
+  return db.prepare("SELECT value FROM meta WHERE key = ?").get(key)?.value ?? fallback;
+}
+
+export function setMeta(db, key, value) {
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, value === null ? null : String(value));
 }
 
 /** Run fn inside a transaction. */

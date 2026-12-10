@@ -2,9 +2,14 @@
 // WardOS - Access control (enforced on every API call and on
 // every live-stream event).
 //
+//  admin   -> hospital set-up only (staff, wards, beds, bands,
+//             audit). Sees NO patient vitals or records.
 //  nurse   -> patients admitted to the ward(s) they are assigned to
 //  doctor  -> patients on whose care team they are
 //  patient -> only themself
+//
+// Admitting / discharging also needs the per-person "can admit"
+// switch that the hospital admin controls.
 // ============================================================
 
 export const PERMISSIONS = {
@@ -14,17 +19,23 @@ export const PERMISSIONS = {
   "notes.write": ["nurse", "doctor"],
   "notes.requestDoctor": ["nurse"],
   "notes.codeBlue": ["nurse", "doctor"],
-  "patients.admit": ["nurse"],
-  "patients.discharge": ["nurse"],
-  "devices.manage": ["nurse"],
-  "devices.view": ["nurse", "doctor"],
+  "patients.admit": ["nurse", "doctor"],          // + canAdmit switch
+  "patients.discharge": ["nurse", "doctor"],      // + canAdmit switch
+  "devices.manage": ["nurse"],                    // assign / unassign bands to patients
+  "devices.register": ["nurse", "admin"],
+  "devices.view": ["nurse", "doctor", "admin"],
   "reports.patient": ["nurse", "doctor"],
   "reports.ward": ["nurse", "doctor"],
-  "staff.view": ["nurse", "doctor"]
+  "staff.view": ["nurse", "doctor"],
+  "admin.manage": ["admin"]
 };
 
+const NEEDS_ADMIT_SWITCH = new Set(["patients.admit", "patients.discharge"]);
+
 export function can(principal, permission) {
-  return !!principal && (PERMISSIONS[permission] ?? []).includes(principal.role);
+  if (!principal || !(PERMISSIONS[permission] ?? []).includes(principal.role)) return false;
+  if (NEEDS_ADMIT_SWITCH.has(permission)) return principal.canAdmit === true;
+  return true;
 }
 
 /**

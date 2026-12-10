@@ -12,6 +12,7 @@ import { icon } from "../app/icons.js";
 import { vitalChart, setChartData } from "../app/ui.js";
 import { esc, statusChip, fmtVital, vitalLevel, statusReason, timeAgo, SEVERITY_RANK, $, $$ } from "../app/util.js";
 import { acknowledge } from "../app/shell.js";
+import { admitPatient } from "../app/admission.js";
 
 function triageView(el, ctx) {
   el.innerHTML = `
@@ -137,7 +138,14 @@ const ctx = await startApp({
   ],
   views: {
     triage: triageView,
-    patients: (el, c) => monitorView(el, c, { title: "My patients", subtitle: "Click a patient for trends, raw-vs-cleaned signal, alert history and notes.", defaultView: "table", showMetrics: false }),
+    patients: (el, c) => {
+      const cleanup = monitorView(el, c, {
+        title: "My patients", subtitle: "Click a patient for trends, raw-vs-cleaned signal, alert history and notes.", defaultView: "table", showMetrics: false,
+        extraActions: c.me.canAdmit ? `<button class="btn primary" id="admit-btn">${icon("plus")}Admit a patient</button>` : ""
+      });
+      el.querySelector("#admit-btn")?.addEventListener("click", () => admitPatient(c));
+      return cleanup;
+    },
     alerts: alertsView,
     devices: devicesView,
     reports: reportsView

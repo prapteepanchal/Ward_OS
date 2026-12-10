@@ -8,11 +8,15 @@
 import { api, logout, setUnauthorizedHandler } from "./api.js";
 import { LiveStore, cacheClear } from "./live.js";
 import { icon } from "./icons.js";
-import { AlertSound, toast } from "./ui.js";
+import { AlertSound, toast, modal, applyTextSize, setTextSize, currentTextSize } from "./ui.js";
 import { esc, initials, timeAgo, fmtTime, severityChip, lifecycleChip, $ } from "./util.js";
 import { config } from "../shared/config.js";
 
-const ROLE_LABEL = { nurse: "Nurse", doctor: "Doctor", patient: "Patient" };
+const ROLE_LABEL = { nurse: "Nurse", doctor: "Doctor", patient: "Patient", admin: "Administrator" };
+
+export function homeFor(role) {
+  return { nurse: "/nurse/nurse_dashboard.html", doctor: "/doctor/doctor_dashboard.html", patient: "/patient/patient.html", admin: "/admin/admin_dashboard.html" }[role] ?? "/index.html";
+}
 
 /**
  * @param {object} options
@@ -21,6 +25,7 @@ const ROLE_LABEL = { nurse: "Nurse", doctor: "Doctor", patient: "Patient" };
  *   onAlertAction?: (alert, action) => Promise
  */
 export async function startApp(options) {
+  applyTextSize();
   setUnauthorizedHandler(() => window.location.replace("/index.html?expired=1"));
 
   let me;
@@ -32,7 +37,7 @@ export async function startApp(options) {
     me = JSON.parse(sessionStorage.getItem("wardos-me") || "null");
     if (!me) return renderUnreachable();
   }
-  if (me.role !== options.role) return window.location.replace(`/${me.role}/${me.role === "patient" ? "patient.html" : `${me.role}_dashboard.html`}`);
+  if (me.role !== options.role) return window.location.replace(homeFor(me.role));
   sessionStorage.setItem("wardos-me", JSON.stringify(me));
 
   const store = new LiveStore(me);
@@ -73,6 +78,15 @@ export async function startApp(options) {
   });
   if (localStorage.getItem("wardos-collapsed") === "1") app.classList.add("collapsed");
   $("#menu-btn").addEventListener("click", () => app.classList.toggle("menu-open"));
+  document.querySelectorAll(".text-size [data-text]").forEach(b => {
+    b.setAttribute("aria-pressed", String(b.dataset.text === currentTextSize()));
+    b.addEventListener("click", () => {
+      setTextSize(b.dataset.text);
+      document.querySelectorAll(".text-size [data-text]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    });
+  });
+  $("#password-btn")?.addEventListener("click", () => changePassword(me));
+
   $("#logout-btn").addEventListener("click", async () => {
     store.stop();
     await logout();
@@ -160,6 +174,7 @@ function layout(options, me) {
     </a>`).join("");
 
   const staff = options.role !== "patient";
+  const clinical = options.role === "nurse" || options.role === "doctor";
   const sub = me.role === "patient" ? "Patient portal" : me.title || ROLE_LABEL[me.role];
 
   return `
@@ -180,6 +195,7 @@ function layout(options, me) {
           <div class="who"><strong>${esc(me.name)}</strong><span>${esc(sub)}</span></div>
         </div>
         <div style="display:flex;gap:6px;margin-top:8px">
+          ${me.role !== "patient" ? `<button class="btn ghost sm" id="password-btn" title="Change my password" aria-label="Change my password">${icon("shield")}<span class="label">My password</span></button>` : ""}
           <button class="btn ghost sm" id="logout-btn" style="flex:1;justify-content:flex-start">${icon("logout")}<span class="label">Sign out</span></button>
           ${staff ? `<button class="icon-btn" id="collapse-btn" aria-label="Collapse sidebar" title="Collapse sidebar">${icon("collapse")}</button>` : ""}
         </div>
@@ -191,8 +207,11 @@ function layout(options, me) {
         <div class="crumbs"><span>${esc(ROLE_LABEL[me.role])}</span>${icon("chevron").replace("<svg", '<svg width="14" height="14"')}<strong id="crumb-view"></strong></div>
         <div class="spacer"></div>
         <div class="links" id="links" aria-label="Connection status"></div>
+        <div class="seg text-size" role="group" aria-label="Text size" title="Make text bigger or smaller">
+          <button data-text="normal" aria-label="Normal text">A</button><button data-text="large" aria-label="Large text">A+</button><button data-text="xl" aria-label="Extra large text">A++</button>
+        </div>
         <div class="clock" id="clock"></div>
-        ${staff ? `<button class="icon-btn" id="sound-btn"></button>
+        ${clinical ? `<button class="icon-btn" id="sound-btn"></button>
         <button class="icon-btn" id="alerts-btn" aria-label="Open alerts">${icon("bell")}<span class="badge hidden" id="alerts-badge"></span></button>` : ""}
       </header>
       <div id="banners" aria-live="polite"></div>
@@ -344,4 +363,25 @@ function renderUnreachable() {
   document.body.innerHTML = `<div class="empty" style="min-height:100vh">${icon("wifiOff")}<strong>WardOS server unreachable</strong>
     <span>No cached session is available on this device. Check that the local WardOS server is running, then reload.</span>
     <button class="btn" onclick="location.reload()">Retry</button></div>`;
+}
+
+// ------------------------------------------------------------
+// Change my password (staff)
+// ------------------------------------------------------------
+
+async function changePassword(me) {
+  const ok = await modal({
+    title: "Change my password",
+    submitLabel: "Save new password",
+    body: `
+      <p class="muted">Choose something you will remember. A short sentence works well, for example “morning tea at seven”.</p>
+      <div class="field"><label for="cp-old">Current password</label><input class="input" id="cp-old" name="currentPassword" type="password" autocomplete="current-password" required></div>
+      <div class="field"><label for="cp-new">New password (at least 8 characters)</label><input class="input" id="cp-new" name="newPassword" type="password" autocomplete="new-password" required></div>
+      <div class="field"><label for="cp-new2">Type the new password again</label><input class="input" id="cp-new2" name="confirm" type="password" autocomplete="new-password" required></div>`,
+    onSubmit: async data => {
+      if (data.newPassword !== data.confirm) throw new Error("The two new passwords don't match");
+      return api("/api/auth/change-password", { method: "POST", body: { currentPassword: data.currentPassword, newPassword: data.newPassword } });
+    }
+  });
+  if (ok) toast("Password changed", "Use your new password next time you sign in.", "ok");
 }

@@ -28,9 +28,10 @@ async function login(path, body) {
 }
 const get = (path, cookie) => fetch(base + path, { headers: { cookie } });
 
-test("bad password rejected, wrong role rejected", async () => {
-  assert.equal((await login("/api/auth/login", { role: "nurse", username: "nurse.icu", password: "nope" })).status, 401);
-  assert.equal((await login("/api/auth/login", { role: "doctor", username: "nurse.icu", password: "Demo-ICU-Nurse-2026" })).status, 403);
+test("bad password rejected; the account decides the role", async () => {
+  assert.equal((await login("/api/auth/login", { username: "nurse.icu", password: "nope" })).status, 401);
+  const res = await fetch(base + "/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json", "X-WardOS-Request": "1" }, body: JSON.stringify({ username: "nurse.icu", password: "Demo-ICU-Nurse-2026" }) });
+  assert.equal((await res.json()).role, "nurse");
 });
 
 test("unauthenticated API access is refused", async () => {
@@ -92,4 +93,74 @@ test("telemetry -> alert -> nurse-scoped alert list -> xlsx report", async () =>
   assert.equal(report.status, 200);
   const bytes = new Uint8Array(await report.arrayBuffer());
   assert.equal(bytes[0], 0x50); assert.equal(bytes[1], 0x4b);    // ZIP "PK"
+});
+
+// ---------------------------------------------------------------- hospital admin
+
+const post = (path, cookie, body = {}) => fetch(base + path, { method: "POST", headers: { cookie, "Content-Type": "application/json", "X-WardOS-Request": "1" }, body: JSON.stringify(body) });
+
+test("admin manages staff but never sees patients", async () => {
+  const admin = await login("/api/auth/login", { username: "admin", password: "Demo-Admin-2026" });
+  assert.equal(admin.status, 200);
+  assert.deepEqual(await (await get("/api/patients", admin.cookie)).json(), []);
+  assert.equal((await get("/api/patients/1", admin.cookie)).status, 404);
+  assert.equal((await get("/api/alerts", admin.cookie)).status, 200);
+  assert.deepEqual(await (await get("/api/alerts", admin.cookie)).json(), []);
+  const devices = await (await get("/api/devices", admin.cookie)).json();
+  assert.ok(devices.length > 0 && devices.every(d => !d.patient || d.patient.name === undefined), "bands show ward/bed only");
+
+  const nurse = await login("/api/auth/login", { username: "nurse.icu", password: "Demo-ICU-Nurse-2026" });
+  assert.equal((await get("/api/admin/staff", nurse.cookie)).status, 403, "nurses can't manage staff");
+});
+
+test("new staff: setup code -> own password; switch off blocks sign-in", async () => {
+  const admin = await login("/api/auth/login", { username: "admin", password: "Demo-Admin-2026" });
+  const created = await (await post("/api/admin/staff", admin.cookie, { name: "Sunita Rao", role: "nurse", wardIds: ["ICU"] })).json();
+  assert.equal(created.username, "sunita.rao");
+  assert.match(created.setupCode, /^[0-9]{4}-[0-9]{4}$/);
+
+  // Can't sign in before setting a password
+  assert.equal((await login("/api/auth/login", { username: "sunita.rao", password: "anything123" })).status, 403);
+  // Wrong code refused, weak password refused
+  assert.equal((await post("/api/auth/activate", "", { username: "sunita.rao", setupCode: "0000-0000", password: "lovely morning tea" })).status, 401);
+  assert.equal((await post("/api/auth/activate", "", { username: "sunita.rao", setupCode: created.setupCode, password: "short" })).status, 400);
+  const act = await post("/api/auth/activate", "", { username: "sunita.rao", setupCode: created.setupCode, password: "lovely morning tea" });
+  assert.equal(act.status, 200);
+  // Code works only once
+  assert.equal((await post("/api/auth/activate", "", { username: "sunita.rao", setupCode: created.setupCode, password: "another sunny day" })).status, 401);
+  assert.equal((await login("/api/auth/login", { username: "sunita.rao", password: "lovely morning tea" })).status, 200);
+
+  await post(`/api/admin/staff/${created.id}/deactivate`, admin.cookie);
+  assert.equal((await login("/api/auth/login", { username: "sunita.rao", password: "lovely morning tea" })).status, 403);
+});
+
+test("only staff allowed to admit can admit; readmission links to the same person", async () => {
+  const admin = await login("/api/auth/login", { username: "admin", password: "Demo-Admin-2026" });
+  const nurse = await login("/api/auth/login", { username: "nurse.ward3b", password: "Demo-W3B-Nurse-2026" });
+  const staff = await (await get("/api/admin/staff", admin.cookie)).json();
+  const w3b = staff.find(s => s.username === "nurse.ward3b");
+  const wards = await (await get("/api/wards", nurse.cookie)).json();
+  const freeBed = wards[0].beds.find(b => !b.occupied);
+  const doctors = await (await get("/api/doctors", nurse.cookie)).json();
+
+  // Turn admitting off -> refused
+  await post(`/api/admin/staff/${w3b.id}`, admin.cookie, { canAdmit: false });
+  const refused = await post("/api/patients", nurse.cookie, { person: { name: "Lata Iyer", hospitalId: "UHID-777" }, wardId: "W3B", bedId: freeBed.id, doctorId: doctors[0].id });
+  assert.equal(refused.status, 403);
+  await post(`/api/admin/staff/${w3b.id}`, admin.cookie, { canAdmit: true });
+
+  const first = await (await post("/api/patients", nurse.cookie, { person: { name: "Lata Iyer", hospitalId: "UHID-777" }, wardId: "W3B", bedId: freeBed.id, doctorId: doctors[0].id })).json();
+  assert.ok(first.accessCode && first.card.patientId === "UHID-777");
+  // Same person can't be admitted twice at once
+  const found = await (await get("/api/persons/search?q=UHID-777", nurse.cookie)).json();
+  assert.equal(found.length, 1);
+  assert.ok(found[0].currentlyAdmitted);
+  // Discharge, then readmit as the same person
+  assert.equal((await post(`/api/patients/${first.id}/discharge`, nurse.cookie)).status, 200);
+  const again = await (await post("/api/patients", nurse.cookie, { personId: found[0].id, wardId: "W3B", bedId: freeBed.id, doctorId: doctors[0].id })).json();
+  const stays = await (await get(`/api/patients/${again.id}/admissions`, nurse.cookie)).json();
+  assert.equal(stays.length, 2, "both stays linked");
+  assert.ok(stays.some(s => s.current) && stays.some(s => !s.current && s.dischargedAt));
+  // The new card's code signs the patient in
+  assert.equal((await login("/api/auth/patient-login", { name: "Lata Iyer", accessCode: again.accessCode })).status, 200);
 });

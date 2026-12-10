@@ -28,8 +28,10 @@ function int(value, fallback) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-const production = env.NODE_ENV === "production";
-const demo = bool(env.WARDOS_DEMO, false);
+// Production: a real hospital install. No demo data, no simulator
+// readings, no name-only patient sign-in.
+const production = env.NODE_ENV === "production" || String(env.WARDOS_MODE).toLowerCase() === "production";
+const demo = !production && bool(env.WARDOS_DEMO, false);
 
 export const serverConfig = {
   production,

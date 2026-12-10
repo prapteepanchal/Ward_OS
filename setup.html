@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>WardOS · First-time setup</title>
+  <link rel="stylesheet" href="assets/css/wardos.css">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+  <main class="setup-wrap">
+    <form class="setup-card" id="setup" novalidate>
+      <div class="brand" style="padding:0;height:auto">
+        <div class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg></div>
+        <div class="brand-name">WardOS<small>First-time setup</small></div>
+      </div>
+      <div class="steps" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div id="step"></div>
+      <div class="form-error hidden" id="err" role="alert"></div>
+      <div style="display:flex;justify-content:space-between;gap:10px">
+        <button type="button" class="btn ghost lg" id="back">Back</button>
+        <button type="submit" class="btn primary lg" id="next">Next</button>
+      </div>
+    </form>
+  </main>
+  <script type="module" src="app/setup.js"></script>
+</body>
+</html>

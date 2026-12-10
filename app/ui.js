@@ -30,7 +30,7 @@ export function toast(title, message = "", kind = "info", ms = 4500) {
 // Modal (returns a promise; resolves with submit result or null)
 // ------------------------------------------------------------
 
-export function modal({ title, body, submitLabel = "Save", submitClass = "primary", onSubmit, cancelLabel = "Cancel", hideSubmit = false }) {
+export function modal({ title, body, submitLabel = "Save", submitClass = "primary", onSubmit, onOpen, cancelLabel = "Cancel", hideSubmit = false }) {
   return new Promise(resolve => {
     const previous = document.activeElement;
     const backdrop = document.createElement("div");
@@ -78,7 +78,8 @@ export function modal({ title, body, submitLabel = "Save", submitClass = "primar
       }
     });
 
-    setTimeout(() => (form.querySelector("input, select, textarea, button[type=submit]") ?? form).focus(), 30);
+    try { onOpen?.(form); } catch (error) { console.error("[WardOS] modal onOpen", error); }
+    setTimeout(() => (form.querySelector("input:not([type=radio]):not([type=checkbox]), select, textarea, button[type=submit]") ?? form).focus(), 30);
   });
 }
 
@@ -155,6 +156,27 @@ export class AlertSound {
     window.removeEventListener("keydown", this.unlock);
     this.ctx?.close();
   }
+}
+
+// ------------------------------------------------------------
+// Text size (A / A+ / A++) - remembered on this computer
+// ------------------------------------------------------------
+
+const TEXT_SIZES = { normal: 1, large: 1.15, xl: 1.3 };
+
+export function currentTextSize() {
+  try { return localStorage.getItem("wardos-text") || "normal"; } catch { return "normal"; }
+}
+
+export function applyTextSize(size = currentTextSize()) {
+  const zoom = TEXT_SIZES[size] ?? 1;
+  document.documentElement.dataset.text = size;
+  document.documentElement.style.setProperty("--zoom", String(zoom));
+}
+
+export function setTextSize(size) {
+  try { localStorage.setItem("wardos-text", size); } catch { /* ignore */ }
+  applyTextSize(size);
 }
 
 // ------------------------------------------------------------

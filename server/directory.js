@@ -10,11 +10,12 @@ import { DeviceRegistry } from "../shared/device_registry.js";
  */
 export function loadDirectory(db) {
   const rows = db.prepare(`
-    SELECT p.id, p.mrn, p.full_name, p.age, p.sex, p.diagnosis, p.ward_id, p.admitted_at,
+    SELECT p.id, p.mrn, COALESCE(pe.hospital_id, p.mrn) AS patient_code, pe.abha_number, p.person_id, p.full_name, p.age, p.sex, p.diagnosis, p.ward_id, p.admitted_at,
            w.name AS ward_name, b.label AS bed_label, b.id AS bed_id,
            a.device_id
     FROM patients p
     JOIN wards w ON w.id = p.ward_id
+    LEFT JOIN persons pe ON pe.id = p.person_id
     LEFT JOIN beds b ON b.id = p.bed_id
     LEFT JOIN device_assignments a ON a.patient_id = p.id AND a.unassigned_at IS NULL
     WHERE p.discharged_at IS NULL
@@ -38,7 +39,10 @@ export function loadDirectory(db) {
   for (const r of rows) {
     const entry = {
       id: r.id,
-      mrn: r.mrn,
+      mrn: r.patient_code,
+      admissionNo: r.mrn,
+      personId: r.person_id,
+      abha: r.abha_number ?? null,
       name: r.full_name,
       age: r.age,
       sex: r.sex,
@@ -57,7 +61,7 @@ export function loadDirectory(db) {
       registry.push({
         deviceId: r.device_id,
         patientId: r.id,
-        mrn: r.mrn,
+        mrn: r.patient_code,
         patientName: r.full_name,
         age: r.age,
         ward: r.ward_name,
@@ -76,6 +80,8 @@ export function patientView(entry, state, { role } = {}) {
   const view = {
     id: entry.id,
     mrn: entry.mrn,
+    admissionNo: entry.admissionNo ?? null,
+    abhaLinked: !!entry.abha,
     name: entry.name,
     age: entry.age,
     sex: entry.sex,

@@ -17,7 +17,8 @@ import { loadDirectory, alertRowToRecord } from "./directory.js";
 import { transaction } from "./db.js";
 
 export class MonitoringService {
-  constructor({ db, mqtt = null, retentionDays = 30, now = () => Date.now() }) {
+  constructor({ db, mqtt = null, retentionDays = 30, now = () => Date.now(), rejectSimulated = false }) {
+    this.rejectSimulated = rejectSimulated;
     this.db = db;
     this.mqtt = mqtt;
     this.now = now;
@@ -157,6 +158,11 @@ export class MonitoringService {
       return false;
     }
     if (result.errors.length) this.recordInvalid(topic, result.errors, result.payload.device_id);
+
+    if (this.rejectSimulated && result.payload.sim) {
+      this.recordInvalid(topic, ["Simulated reading rejected in production mode"], result.payload.device_id);
+      return false;
+    }
 
     const payload = { ...result.payload, topic };
     const kind = topic === config.mqtt.cleanTopic ? "clean" : "raw";

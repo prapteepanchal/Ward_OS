@@ -59,6 +59,39 @@ export function normalizeAccessCode(code) {
   return String(code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
+/**
+ * One-time staff setup code: 8 digits shown as "4827-1963".
+ * Digits only, so it is easy to read out loud and type.
+ */
+export function generateSetupCode() {
+  const n = crypto.randomInt(0, 100_000_000).toString().padStart(8, "0");
+  return `${n.slice(0, 4)}-${n.slice(4)}`;
+}
+
+export function normalizeSetupCode(code) {
+  return String(code ?? "").replace(/\D/g, "");
+}
+
+export const SETUP_CODE_HOURS = 72;
+
+/**
+ * Password rules, in plain words. Returns an error message or null.
+ * Kept simple on purpose: a long password beats a complicated one.
+ */
+export function passwordProblem(password, { username = "", name = "" } = {}) {
+  const p = String(password ?? "");
+  if (p.length < 8) return "Use at least 8 characters. A short sentence you will remember works well.";
+  if (p.length > 200) return "That password is too long.";
+  if (/^(.)\1+$/.test(p)) return "Don't use the same character over and over.";
+  const lower = p.toLowerCase();
+  const weak = ["password", "12345678", "123456789", "qwerty", "wardos", "hospital", "welcome", "admin123"];
+  if (weak.some(w => lower.includes(w))) return "That password is too easy to guess. Try a short sentence instead.";
+  if (username && lower.includes(String(username).toLowerCase())) return "Don't put your staff ID in your password.";
+  const firstName = String(name).toLowerCase().replace(/^dr\.?\s*/, "").split(/\s+/).find(w => w.length >= 4);
+  if (firstName && lower.includes(firstName)) return "Don't put your name in your password.";
+  return null;
+}
+
 // ---------------------------------------------------------------
 // Login throttling (in memory, per IP + identifier)
 // ---------------------------------------------------------------
@@ -91,7 +124,7 @@ export function clearFailures(key) {
 // Sessions
 // ---------------------------------------------------------------
 
-function hashToken(token) {
+export function hashToken(token) {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
@@ -112,6 +145,10 @@ export function createSession(db, { role, userId = null, patientId = null, ip = 
 export function destroySession(db, token) {
   if (!token) return;
   db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+}
+
+export function destroySessionsForUser(db, userId) {
+  db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
 }
 
 export function destroySessionsForPatient(db, patientId) {
@@ -144,8 +181,8 @@ export function loadSession(db, token) {
     return { role: "patient", userId: null, patientId: patient.id, name: patient.full_name, wardIds: [], expiresAt: row.expires_at };
   }
 
-  const user = db.prepare("SELECT id, username, display_name, role, title, active FROM users WHERE id = ?").get(row.user_id);
-  if (!user || !user.active || user.role !== row.role) return null;
+  const user = db.prepare("SELECT id, username, display_name, role, title, active, can_admit, password_set FROM users WHERE id = ?").get(row.user_id);
+  if (!user || !user.active || !user.password_set || user.role !== row.role) return null;
 
   const wardIds = db.prepare("SELECT ward_id FROM user_wards WHERE user_id = ?").all(user.id).map(r => r.ward_id);
 
@@ -156,6 +193,7 @@ export function loadSession(db, token) {
     username: user.username,
     name: user.display_name,
     title: user.title,
+    canAdmit: !!user.can_admit && user.role !== "admin",
     wardIds,
     expiresAt: row.expires_at
   };

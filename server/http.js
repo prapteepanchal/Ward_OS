@@ -130,8 +130,8 @@ export function clientIp(req) {
 // server/, data/, node_modules/, .env, .git are never exposed.
 // ------------------------------------------------------------
 
-const STATIC_ROOTS = new Set(["assets", "lib", "shared", "app", "nurse", "doctor", "patient"]);
-const STATIC_FILES = new Set(["index.html", "sw.js", "manifest.webmanifest"]);
+const STATIC_ROOTS = new Set(["assets", "lib", "shared", "app", "nurse", "doctor", "patient", "admin"]);
+const STATIC_FILES = new Set(["index.html", "setup.html", "sw.js", "manifest.webmanifest"]);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",

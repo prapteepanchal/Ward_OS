@@ -32,44 +32,65 @@
       <p class="dim" style="font-size:12px">Alerts use configurable monitoring thresholds for staff review. They are not diagnoses.</p>
     </section>
 
-    <section class="login-form-wrap">
+    <section class="login-form-wrap" style="position:relative">
+      <div style="position:absolute;top:18px;right:20px" class="seg text-size" role="group" aria-label="Text size" title="Make text bigger or smaller">
+        <button type="button" data-text="normal" aria-label="Normal text">A</button><button type="button" data-text="large" aria-label="Large text">A+</button><button type="button" data-text="xl" aria-label="Extra large text">A++</button>
+      </div>
+
+      <!-- Sign in -->
       <form class="login-form" id="login-form" novalidate>
         <div>
-          <h2>Sign in</h2>
-          <p class="muted" style="margin-top:6px">Choose how you're using WardOS today.</p>
+          <h2 id="hospital-title">Sign in</h2>
+          <p class="muted" style="margin-top:6px">Who is signing in?</p>
         </div>
 
-        <div class="roles" role="radiogroup" aria-label="Role">
-          <button type="button" class="role" role="radio" data-role="nurse" aria-checked="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9V6l7-3 7 3v3"/><path d="M12 4.5v3M10.5 6h3"/><circle cx="12" cy="13" r="3.5"/><path d="M5 21a7 7 0 0 1 14 0"/></svg>
-            <strong>Nurse</strong><span>Ward monitoring</span>
-          </button>
-          <button type="button" class="role" role="radio" data-role="doctor" aria-checked="false">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v6a5 5 0 0 0 10 0V3"/><path d="M11 14v2a4 4 0 0 0 8 0v-2"/><circle cx="19" cy="12" r="2"/></svg>
-            <strong>Doctor</strong><span>Clinical review</span>
+        <div class="roles" role="radiogroup" aria-label="Who is signing in" style="grid-template-columns:1fr 1fr">
+          <button type="button" class="role" role="radio" data-role="staff" aria-checked="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6 6 0 0 1 3.5 5.5"/></svg>
+            <strong>Hospital staff</strong>
           </button>
           <button type="button" class="role" role="radio" data-role="patient" aria-checked="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/></svg>
-            <strong>Patient</strong><span>My readings</span>
+            <strong>Patient</strong>
           </button>
         </div>
 
         <div id="staff-fields" style="display:flex;flex-direction:column;gap:14px">
-          <div class="field"><label for="username">Staff ID</label><input class="input" id="username" name="username" autocomplete="username" spellcheck="false" placeholder="e.g. nurse.icu"></div>
-          <div class="field"><label for="password">Password</label><input class="input" id="password" name="password" type="password" autocomplete="current-password"></div>
+          <div class="field"><label for="username">Staff ID</label><input class="input lg" id="username" name="username" autocomplete="username" spellcheck="false" autocapitalize="off" placeholder="for example anita.kulkarni"></div>
+          <div class="field"><label for="password">Password</label><input class="input lg" id="password" name="password" type="password" autocomplete="current-password"></div>
         </div>
 
         <div id="patient-fields" class="hidden" style="display:flex;flex-direction:column;gap:14px">
-          <div class="field"><label for="pname">Your full name</label><input class="input" id="pname" name="pname" autocomplete="name" placeholder="As registered at admission"></div>
-          <div class="field"><label for="pcode">Access code <span class="dim" id="code-optional"></span></label><input class="input mono" id="pcode" name="pcode" autocomplete="one-time-code" placeholder="e.g. 7KQ-4MX" style="text-transform:uppercase;letter-spacing:.08em"></div>
-          <p class="hint">Your access code is on the card your nurse gave you at admission.</p>
+          <div class="field"><label for="pname">Your full name</label><input class="input lg" id="pname" name="pname" autocomplete="name" placeholder="As written on your card"></div>
+          <div class="field"><label for="pcode">Access code <span class="dim" id="code-optional"></span></label><input class="input lg mono" id="pcode" name="pcode" autocomplete="one-time-code" placeholder="for example 7KQ-4MX" style="text-transform:uppercase;letter-spacing:.08em"></div>
+          <p class="help">Your access code is printed on the card the nurse gave you when you were admitted.</p>
         </div>
 
         <div class="form-error hidden" id="login-error" role="alert"></div>
         <div class="demo-note hidden" id="demo-note"></div>
 
-        <button type="submit" class="btn primary block" id="submit-btn" style="height:40px">Sign in</button>
+        <button type="submit" class="btn primary block lg" id="submit-btn">Sign in</button>
+        <div class="login-links" id="staff-links">
+          <button type="button" id="to-activate">First time here? Set up my account</button>
+          <button type="button" id="forgot">Forgot password?</button>
+        </div>
         <span class="server-state" id="server-hint"><span class="dot"></span><span class="t">Connecting to the WardOS server…</span></span>
+      </form>
+
+      <!-- First-time staff setup -->
+      <form class="login-form hidden" id="activate-form" novalidate>
+        <div>
+          <h2>Set up my account</h2>
+          <p class="muted" style="margin-top:6px">Your hospital administrator gave you a staff ID and an 8-digit setup code. Enter them here and choose your own password.</p>
+        </div>
+        <div class="field"><label for="a-user">Staff ID</label><input class="input lg" id="a-user" autocomplete="username" spellcheck="false" autocapitalize="off"></div>
+        <div class="field"><label for="a-code">Setup code (8 digits)</label><input class="input lg mono" id="a-code" inputmode="numeric" autocomplete="one-time-code" placeholder="1234-5678" style="letter-spacing:.1em"></div>
+        <div class="field"><label for="a-pass">Choose a password</label><input class="input lg" id="a-pass" type="password" autocomplete="new-password">
+          <p class="help">At least 8 characters. A short sentence you will remember works well, for example “morning tea at seven”.</p></div>
+        <div class="field"><label for="a-pass2">Type the password again</label><input class="input lg" id="a-pass2" type="password" autocomplete="new-password"></div>
+        <div class="form-error hidden" id="activate-error" role="alert"></div>
+        <button type="submit" class="btn primary block lg" id="activate-btn">Save and sign in</button>
+        <div class="login-links"><button type="button" id="back-to-login">← Back to sign in</button></div>
       </form>
     </section>
   </main>

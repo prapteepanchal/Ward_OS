@@ -9,7 +9,8 @@ import http from "node:http";
 import mqtt from "mqtt";
 import { serverConfig } from "./config.js";
 import { openDatabase } from "./db.js";
-import { isEmpty, seedDemo } from "./seed.js";
+import { isEmpty, seedDemo, ensureDemoAdmin } from "./seed.js";
+import { registerAdminRoutes, prepareSetup, setupCodeFile } from "./admin_routes.js";
 import { loadSession, purgeExpiredSessions, SESSION_COOKIE } from "./auth.js";
 import { Router, HttpError, parseCookies, sendJson, serveStatic } from "./http.js";
 import { registerRoutes } from "./routes.js";
@@ -18,11 +19,12 @@ import { LiveHub } from "./realtime.js";
 import { MqttClientManager } from "../shared/mqtt_client.js";
 
 export function createServer({ db, mqttManager = null } = {}) {
-  const monitoring = new MonitoringService({ db, mqtt: mqttManager, retentionDays: serverConfig.readingRetentionDays });
+  const monitoring = new MonitoringService({ db, mqtt: mqttManager, retentionDays: serverConfig.readingRetentionDays, rejectSimulated: serverConfig.production });
   monitoring.start();
   const hub = new LiveHub({ db, monitoring });
   const router = new Router();
   registerRoutes(router, { db, monitoring, hub });
+  registerAdminRoutes(router, { db, monitoring, hub });
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
@@ -86,13 +88,25 @@ const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].repla
 if (isMain) {
   const db = openDatabase(serverConfig.dbPath);
 
-  if (isEmpty(db)) {
-    if (serverConfig.demo) {
-      seedDemo(db);
-    } else {
-      console.warn("[WardOS] Database has no users. Start with WARDOS_DEMO=1 (npm run demo) to load demonstration data.");
-    }
+  if (serverConfig.demo) {
+    if (isEmpty(db)) seedDemo(db);
+    ensureDemoAdmin(db);
   }
+
+  // A new hospital install starts empty: print a one-time code that
+  // unlocks the setup wizard (create the hospital administrator).
+  const setupCode = prepareSetup(db);
+  if (setupCode) {
+    const line = "=".repeat(64);
+    console.log(`
+${line}
+  WardOS FIRST-RUN SETUP
+  Open WardOS in a browser and enter this setup code: ${setupCode}
+  (also saved in ${setupCodeFile()})
+${line}
+`);
+  }
+  console.log(`[WardOS] Mode: ${serverConfig.production ? "PRODUCTION (hospital install)" : serverConfig.demo ? "DEMO (sample data)" : "standard"}`);
 
   const mqttManager = new MqttClientManager({
     mqttLib: mqtt,
